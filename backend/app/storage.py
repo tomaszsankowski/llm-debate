@@ -42,10 +42,21 @@ class Storage:
             "SELECT id, json_extract(data, '$.config.name'), "
             "json_extract(data, '$.config.topic'), json_extract(data, '$.created_at'), "
             "json_extract(data, '$.status'), json_extract(data, '$.annotations.outcome'), "
-            "json_array_length(data, '$.messages'), json_extract(data, '$.config.rounds') "
+            "json_array_length(data, '$.messages'), json_extract(data, '$.config.rounds'), "
+            "json_extract(data, '$.model') "
             "FROM debates ORDER BY json_extract(data, '$.created_at') DESC"
         ).fetchall()
-        keys = ["id", "name", "topic", "created_at", "status", "outcome", "turns", "rounds"]
+        keys = [
+            "id",
+            "name",
+            "topic",
+            "created_at",
+            "status",
+            "outcome",
+            "turns",
+            "rounds",
+            "model",
+        ]
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def recover(self, now: str) -> None:

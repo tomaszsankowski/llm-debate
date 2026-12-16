@@ -11,8 +11,15 @@ from fastapi.staticfiles import StaticFiles
 
 from .auth import configure_login
 from .gemini_client import GeminiClient
-from .models import MODEL_ID, Annotation, Control, DebateConfig
-from .prompts import LEVELS, PROMPT_VERSION, TRAITS, system_prompt
+from .models import GEMINI_MODELS, MODEL_ID, Annotation, Control, DebateConfig
+from .prompts import (
+    LEVELS,
+    OPENING_INSTRUCTION,
+    PROMPT_VERSION,
+    REPLY_INSTRUCTION,
+    TRAITS,
+    system_prompt,
+)
 from .simulation import Conflict, Engine, now
 from .storage import Storage
 
@@ -83,6 +90,7 @@ def create_app(
     async def settings():
         return {
             "model": MODEL_ID,
+            "models": GEMINI_MODELS,
             "prompt_version": PROMPT_VERSION,
             "traits": TRAITS,
             "levels": LEVELS,
@@ -93,7 +101,8 @@ def create_app(
         return {
             "prompt_version": PROMPT_VERSION,
             "agents": [system_prompt(config, i) for i in range(2)],
-            "opening": config.opening,
+            "opening": OPENING_INSTRUCTION,
+            "reply": REPLY_INSTRUCTION,
         }
 
     @app.get("/api/debates")

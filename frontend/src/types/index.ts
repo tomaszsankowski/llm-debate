@@ -1,6 +1,6 @@
 export type Traits = Record<
   'escalation' | 'openness' | 'reactivity' | 'risk' | 'aggression' | 'dominance',
-  number
+  number | null
 >
 export type Agent = {
   name: string
@@ -9,22 +9,22 @@ export type Agent = {
   goal: string
   instructions: string
   traits: Traits
+  traits_enabled?: boolean
   max_tokens: number
-  reasoning: boolean
 }
 export type Config = {
   name: string
+  model: string
   topic: string
   question: string
   context: string
-  goal: string
   first_speaker: 'A' | 'B' | 'random'
   rounds: number
-  opening: string
   agents: [Agent, Agent]
 }
 export type Settings = {
   model: string
+  models: Record<string, string>
   prompt_version: string
   levels: string[]
   traits: Record<keyof Traits, { label: string; low: string; high: string; instructions: string[] }>
@@ -42,8 +42,6 @@ export type Status =
   | 'stopped'
   | 'completed'
   | 'interrupted'
-export type Outcome = 'unrated' | 'consensus' | 'partial' | 'disagreement'
-export type Annotations = { notes: string; outcome: Outcome }
 export type Attempt = {
   id: string
   agent_index: number
@@ -55,9 +53,10 @@ export type Attempt = {
   finished_at: string | null
   duration_ms: number | null
   content: string
-  reasoning: string
+  end_requested?: boolean
+  end_confirmed?: boolean
   finish_reason: string | null
-  usage: Record<string, unknown> | null
+  usage: { prompt_tokens?: number; completion_tokens?: number } | null
   metadata: Record<string, unknown>
   error: { code: string; message: string; retry_after?: number | null } | null
   request?: Record<string, unknown>
@@ -69,6 +68,7 @@ export type Message = {
   turn: number
   round: number
   content: string
+  end_requested?: boolean
   created_at: string
 }
 export type Debate = {
@@ -87,15 +87,14 @@ export type Debate = {
   retry_at: string | null
   messages: Message[]
   attempts: Attempt[]
-  annotations: Annotations
 }
 export type Summary = {
   id: string
   name: string
+  model?: string
   topic: string
   created_at: string
   status: Status
-  outcome: Outcome
   turns: number
   rounds: number
 }

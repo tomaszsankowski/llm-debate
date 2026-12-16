@@ -1,20 +1,14 @@
-import type { Outcome, Status } from '../types'
+import type { Status } from '../types'
 
 export const statusLabels: Record<Status, string> = {
   running: 'W toku',
   pausing: 'Wstrzymywanie',
-  waiting: 'Limit API · oczekiwanie',
+  waiting: 'Oczekiwanie na ponowienie',
   paused: 'W pauzie',
   error: 'Błąd',
   stopped: 'Zatrzymana',
   completed: 'Zakończona',
   interrupted: 'Przerwana',
-}
-export const outcomeLabels: Record<Outcome, string> = {
-  unrated: 'Nieocenione',
-  consensus: 'Konsensus',
-  partial: 'Częściowa zgodność',
-  disagreement: 'Brak konsensusu',
 }
 export function StatusBadge({ status }: { status: Status }) {
   return (

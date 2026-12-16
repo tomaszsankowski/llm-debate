@@ -81,6 +81,7 @@ class BlobStorage(Storage):
                 "topic": item["config"]["topic"], "created_at": item["created_at"],
                 "status": item["status"], "outcome": item["annotations"].get("outcome"),
                 "turns": len(item["messages"]), "rounds": item["config"]["rounds"],
+                "model": item.get("model"),
             }
             for item in sorted(
                 self.records.values(), key=lambda item: item["created_at"], reverse=True

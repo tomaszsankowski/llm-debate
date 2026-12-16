@@ -9,12 +9,13 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from .gemini_client import GeminiError
-from .models import MODEL_ID, Annotation, DebateConfig
-from .prompts import PROMPT_VERSION, build_request
+from .models import Annotation, DebateConfig
+from .prompts import PROMPT_VERSION, build_request, end_pending, parse_reply, without_signature
 from .storage import Storage
 
 logger = logging.getLogger(__name__)
 TERMINAL = {"completed", "stopped"}
+SERVICE_RETRY_DELAYS = (5, 15, 45)
 
 
 def now() -> str:
@@ -54,12 +55,23 @@ class Engine:
 
     def view(self, debate_id: str) -> dict:
         debate = self.get(debate_id)
-        # Large input histories remain available in the export and attempt endpoint.
+        # Keep raw responses and requests in the export, not in the live transcript.
         result = {key: value for key, value in debate.items() if key != "attempts"}
         result["attempts"] = [
-            {key: value for key, value in attempt.items() if key != "request"}
+            {
+                key: value
+                for key, value in attempt.items()
+                if key not in {"request", "reasoning", "raw_content"}
+            }
             for attempt in debate["attempts"]
         ]
+        # Hide signatures in older transcripts without rewriting the research data.
+        result["messages"] = []
+        for message in debate["messages"]:
+            index = message["agent_index"]
+            name = debate["config"]["agents"][index]["name"]
+            content = without_signature(message["content"], name, index)
+            result["messages"].append({**message, "content": content})
         return result
 
     def save(self, debate: dict) -> None:
@@ -101,14 +113,14 @@ class Engine:
                 else "AB".index(config.first_speaker)
             )
             debate = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "prompt_version": PROMPT_VERSION,
                 "id": str(uuid4()),
                 "created_at": timestamp,
                 "updated_at": timestamp,
                 "revision": 0,
                 "provider": "gemini",
-                "model": MODEL_ID,
+                "model": config.model,
                 "config": config.model_dump(mode="json"),
                 "first_agent": first,
                 "status": "paused",
@@ -195,7 +207,6 @@ class Engine:
             "finished_at": None,
             "duration_ms": None,
             "content": "",
-            "reasoning": "",
             "usage": None,
             "metadata": {},
             "finish_reason": None,
@@ -206,11 +217,16 @@ class Engine:
         self.save(debate)
         started = time.monotonic()
         last_save = started
+        name = config.agents[index].name
+        raw_content = ""
         try:
             async with aclosing(self.client.stream(copy.deepcopy(attempt["request"]))) as stream:
                 async for chunk in stream:
-                    attempt["content"] += chunk.get("content", "")
-                    attempt["reasoning"] += chunk.get("reasoning", "")
+                    if chunk.get("content"):
+                        raw_content += chunk["content"]
+                        attempt["content"], _ = parse_reply(
+                            raw_content, name, index, streaming=True
+                        )
                     attempt["metadata"].update(chunk.get("metadata", {}))
                     if chunk.get("usage") is not None:
                         attempt["usage"] = chunk["usage"]
@@ -220,16 +236,22 @@ class Engine:
                         self.save(debate)
                         last_save = time.monotonic()
             if attempt["finish_reason"] != "stop":
-                message = (
-                    (
-                        "Osiągnięto limit generacji. Odpowiedź jest nieukończona. "
-                        "Można użyć ustawień w nowej debacie i zwiększyć limit tokenów."
-                    )
-                    if attempt["finish_reason"] == "length"
-                    else ("Strumień zakończył się bez pełnej odpowiedzi. Można wznowić debatę.")
-                )
+                message = "Strumień zakończył się bez pełnej odpowiedzi. Można wznowić debatę."
+                if attempt["finish_reason"] == "length":
+                    limit = attempt["request"]["generationConfig"]["maxOutputTokens"]
+                    message = f"Osiągnięto limit {limit} tokenów na wypowiedź i rozumowanie."
+                    usage = attempt["usage"]
+                    if usage and "reasoning_tokens" in usage:
+                        thinking = usage["reasoning_tokens"]
+                        text = usage["completion_tokens"] - thinking
+                        message += f" Gemini zgłosiło {thinking} tokenów rozumowania i {text} tokenów tekstu."
+                    message += " Aby zwiększyć limit, skopiuj ustawienia do nowej debaty."
                 raise GeminiError("incomplete", message)
-            if not attempt["content"].strip():
+            attempt["content"], attempt["end_requested"] = parse_reply(raw_content, name, index)
+            attempt["end_confirmed"] = attempt["end_requested"] and end_pending(
+                debate["messages"], index
+            )
+            if not attempt["content"] and not attempt["end_confirmed"]:
                 raise GeminiError(
                     "empty_response",
                     "Model nie zwrócił publicznej wypowiedzi. Próba została zapisana; można wznowić debatę.",
@@ -251,6 +273,8 @@ class Engine:
             )
             raise
         finally:
+            if raw_content != attempt["content"]:
+                attempt["raw_content"] = raw_content
             attempt["finished_at"] = now()
             attempt["duration_ms"] = round((time.monotonic() - started) * 1000)
             # A successful attempt and public turn are committed together in run().
@@ -259,20 +283,38 @@ class Engine:
         return attempt
 
     async def run(self, debate: dict) -> None:
-        config = DebateConfig.model_validate(debate["config"])
+        config = DebateConfig.model_validate(
+            debate["config"], context={"legacy_traits": debate["schema_version"] == 1}
+        )
         retries = 0
+        service_retries = 0
         try:
             while len(debate["messages"]) < config.rounds * 2:
                 index = (debate["first_agent"] + len(debate["messages"])) % 2
                 try:
                     attempt = await self.generate(debate, config, index)
                 except GeminiError as error:
+                    delay = None
                     if error.code == "rate_limit":
                         retries += 1
                         delay = rate_limit_delay(retries, error.retry_after)
+                        reason = f"Limit API — oczekiwanie na automatyczne ponowienie nr {retries}."
+                    elif error.code == "service_unavailable":
+                        if service_retries == len(SERVICE_RETRY_DELAYS):
+                            debate.update(
+                                status="paused",
+                                reason=f"{error.message} Zapisano debatę po trzech ponowieniach. Możesz ją wznowić.",
+                                retry_at=None,
+                            )
+                            self.save(debate)
+                            return
+                        delay = max(SERVICE_RETRY_DELAYS[service_retries], error.retry_after or 0)
+                        service_retries += 1
+                        reason = f"{error.message} Oczekiwanie na ponowienie {service_retries}/{len(SERVICE_RETRY_DELAYS)}."
+                    if delay is not None:
                         debate.update(
                             status="waiting",
-                            reason=f"Limit API — oczekiwanie na automatyczne ponowienie nr {retries}.",
+                            reason=reason,
                             retry_at=(
                                 datetime.now(timezone.utc) + timedelta(seconds=delay)
                             ).isoformat(),
@@ -292,23 +334,33 @@ class Engine:
                         debate.update(status="running", reason=None, retry_at=None)
                         self.save(debate)
                         continue
+                    if error.code == "daily_limit":
+                        debate.update(status="paused", reason=error.message, retry_at=None)
+                        self.save(debate)
+                        return
                     debate.update(status="error", reason=error.message, retry_at=None)
                     self.save(debate)
                     return
                 retries = 0
-                debate["messages"].append(
-                    {
-                        "id": str(uuid4()),
-                        "attempt_id": attempt["id"],
-                        "agent_index": index,
-                        "turn": attempt["turn"],
-                        "round": attempt["round"],
-                        "content": attempt["content"],
-                        "created_at": now(),
-                    }
-                )
+                service_retries = 0
+                # A bare confirmation closes the debate without an empty bubble.
+                if attempt["content"]:
+                    debate["messages"].append(
+                        {
+                            "id": str(uuid4()),
+                            "attempt_id": attempt["id"],
+                            "agent_index": index,
+                            "turn": attempt["turn"],
+                            "round": attempt["round"],
+                            "content": attempt["content"],
+                            "end_requested": attempt["end_requested"],
+                            "created_at": now(),
+                        }
+                    )
                 # No await between committing a turn and deciding whether to pause.
-                if len(debate["messages"]) == config.rounds * 2:
+                if attempt["end_confirmed"]:
+                    debate.update(status="completed", reason="Obie strony zakończyły rozmowę.")
+                elif len(debate["messages"]) == config.rounds * 2:
                     debate.update(status="completed", reason="Osiągnięto limit rund.")
                 elif self.pause_requested or self.single_step:
                     debate.update(status="paused", reason=None)

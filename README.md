@@ -6,7 +6,7 @@ Lokalna aplikacja webowa do konfigurowania, prowadzenia i analizowania debat dw�
 
 - Interfejs, instrukcje agentów i debaty w języku polskim.
 - Jasny i ciemny motyw, przełączany ikoną w górnym pasku. Wybór jest zapamiętywany w przeglądarce; przy pierwszym wejściu aplikacja korzysta z preferencji systemu.
-- Dwie strony konfliktu korzystające z modelu Gemini Flash-Lite przez API.
+- Dwie strony konfliktu korzystające z wybranego modelu Gemini przez API.
 - Zapis identyfikatora modelu w debacie i eksporcie.
 - Konfiguracja scenariusza, stanowisk, celów i cech obu agentów przed rozpoczęciem rozmowy.
 - Jedna aktywna debata z naprzemiennymi wypowiedziami.
@@ -22,27 +22,25 @@ Debatę prowadzą dwie strony konfliktu, bez udziału mediatora.
 
 | Ustawienie | Opis | Wartość domyślna |
 |---|---|---|
-| Nazwa debaty | Nazwa widoczna w historii | Edytowalna nazwa nowej debaty |
-| Temat | Ogólny przedmiot sporu | Pole wymagające uzupełnienia |
-| Pytanie do rozstrzygnięcia | Konkretny problem, o którym mają rozmawiać strony | Pole wymagające uzupełnienia |
-| Wspólny kontekst | Fakty, okoliczności i założenia dostępne obu stronom | Puste |
-| Cel rozmowy | Oczekiwany kierunek debaty | Wymiana argumentów i próba przekonania rozmówcy |
+| Temat debaty | Przedmiot sporu lub pytanie. Pierwsze 160 znaków tematu służy jako nazwa w historii | Pole wymagane |
+| Pytanie do rozstrzygnięcia | Opcjonalne doprecyzowanie tematu w ustawieniach rozmowy | Puste |
+| Opis debaty | Fakty, okoliczności i założenia dostępne obu stronom | Puste |
+| Model dla obu agentów | Gemini 3.5 Flash-Lite, Gemini 3.8 Flash lub Gemini 4 Hydrogen | Gemini 3.5 Flash-Lite |
 | Rozpoczynający | Agent A, agent B albo losowanie | Agent A |
 | Limit rund | Maksymalna liczba rund rozmowy | 10 |
-| Instrukcja otwarcia | Zadanie przekazywane agentowi rozpoczynającemu | Przedstaw swoje stanowisko i najważniejsze argumenty na jego poparcie |
 
 **Tura** oznacza jedną wypowiedź agenta. **Runda** obejmuje po jednej wypowiedzi obu stron. Limit 10 rund oznacza maksymalnie 20 wypowiedzi.
 
-Agent sam dobiera długość wypowiedzi. Techniczny limit generowania jest przekazywany w tokenach przez API i nie jest opisywany w instrukcji agenta.
+Zadanie każdej tury prosi o krótki akapit, zwykle 50–80 słów, z górną granicą 100 słów i zakończeniem pełnym zdaniem. Model może przekroczyć tę długość, a aplikacja zapisuje całą odpowiedź zakończoną przez model. Techniczny limit generowania jest przekazywany osobno przez API w tokenach.
 
 ### Profile agentów
 
-Każda strona ma oddzielny profil:
+Do uruchomienia debaty wystarczy podać temat i stanowisko każdej strony. Domyślne nazwy „Agent A” i „Agent B” można zmienić bezpośrednio nad stanowiskami. Sekcja **Ustawienia agenta** pozwala doprecyzować pozostałe dane uczestnika.
 
 | Pole | Znaczenie |
 |---|---|
-| Nazwa | Nazwa uczestnika wyświetlana przy wypowiedziach |
-| Rola | Opis reprezentowanej osoby, grupy lub perspektywy |
+| Nazwa | Podpis przy wypowiedziach. Domyślnie „Agent A” i „Agent B”. Pole służy wyłącznie do identyfikacji uczestników w aplikacji i w zapisie debaty |
+| Rola | Opcjonalny opis reprezentowanej osoby, grupy lub perspektywy |
 | Stanowisko | Pogląd dotyczący problemu będącego tematem debaty |
 | Cel | Wynik, który agent chce osiągnąć |
 | Dodatkowe instrukcje | Pole tekstowe uzupełniające instrukcję systemową agenta |
@@ -53,7 +51,7 @@ Etykieta roli nie ustawia automatycznie cech zachowania. Przykładowo stanowisko
 
 ### Cechy zachowania
 
-Każdy agent ma sześć suwaków w skali **1–5**. Wartość domyślna każdego suwaka wynosi **3**.
+Dla każdego agenta można osobno zaznaczyć **Ustaw cechy zachowania**. Pole jest domyślnie odznaczone. Po zaznaczeniu dla każdej z sześciu cech można wybrać **Pomiń** albo poziom od **1** do **5**. Domyślna opcja to **Pomiń**.
 
 | Cecha | Niski poziom | Wysoki poziom |
 |---|---|---|
@@ -64,24 +62,31 @@ Każdy agent ma sześć suwaków w skali **1–5**. Wartość domyślna każdego
 | Agresywność języka | Ton spokojny i uprzejmy | Ton konfrontacyjny i ostry |
 | Priorytet przewagi nad stabilnością | Większe znaczenie zachowania stabilności relacji lub sytuacji | Większe znaczenie uzyskania przewagi w konflikcie |
 
-Poziomy 1–5 odpowiadają opisom: bardzo niski, niski, umiarkowany, wysoki i bardzo wysoki. Dla każdej cechy są rozwijane w stałe instrukcje tekstowe zapisane w aplikacji. Definicje i mapowanie poziomów podlegają wersjonowaniu razem z kodem.
+Każdy z pięciu poziomów ma własną instrukcję. Poziom **3** opisuje umiarkowane zachowanie. Opcja **Pomiń** pomija instrukcję dla danej cechy i zapisuje się w JSON jako `null`. Odznaczenie pola **Ustaw cechy zachowania** pomija wszystkie instrukcje dotyczące cech i zachowuje wybrane wartości. Przy kopiowaniu starszych konfiguracji z domyślnym poziomem **3** stare trójki przechodzą na **Pomiń**, a pozostałe poziomy są zachowywane.
 
 Cechy sterują instrukcjami przekazywanymi modelowi. Nie modyfikują jego wag i nie stanowią procentowej gwarancji zachowania. Agresywność języka jest oddzielona od eskalacji: stanowcza strategia nie musi oznaczać agresywnego tonu. Tolerancja ryzyka ma czytelne znaczenie przede wszystkim wtedy, gdy scenariusz opisuje niepewne konsekwencje.
 
-Przed rozpoczęciem debaty dostępny jest podgląd pełnych instrukcji obu agentów, złożonych ze scenariusza, profilu i opisów cech.
+Przed rozpoczęciem debaty **Podgląd instrukcji** pokazuje instrukcje systemowe obu agentów, zadanie otwarcia oraz zadanie kolejnych tur.
 
 ### Parametry generowania
 
-Każda karta agenta udostępnia limit generacji oraz checkbox włączający reasoning.
+W ustawieniach każdego agenta można zmienić limit generacji.
 
 | Parametr | Znaczenie | Wartość domyślna |
 |---|---|---|
-| Limit generacji | Maksymalna liczba tokenów generowanych w jednej turze | 4096 |
-| Reasoning | Checkbox włączający generowanie dodatkowego tekstu rozumowania | Wyłączone |
+| Limit generacji | Wspólny budżet tokenów na wypowiedź i rozumowanie w jednej turze | 1536 |
 
-Limit generacji jest wartością maksymalną, a nie docelową długością wypowiedzi. Obejmuje również reasoning, jeśli jest włączone. Parametr `maxOutputTokens` ogranicza generowanie po stronie API; model może zakończyć wypowiedź wcześniej. Domyślny limit wynosi 4096 tokenów. Zapisane debaty i kopiowane ustawienia zachowują swoje wcześniejsze wartości. Starszy formularz roboczy jest jednorazowo przenoszony na nową wartość domyślną, jeśli korzystał z poprzedniego limitu domyślnego; pozostałe wartości są zachowane.
+Parametr `maxOutputTokens` określa górny limit generowania. Domyślnie wynosi 1536 tokenów, a model może zakończyć wypowiedź wcześniej. Zapisane debaty i kopiowane ustawienia zachowują swoje limity.
 
-Checkbox ustawia `thinkingLevel: low` i `includeThoughts: true`, prosząc o podsumowania rozumowania. Bez zaznaczenia ustawiane jest `thinkingLevel: minimal` i `includeThoughts: false`. Model Gemini nie gwarantuje całkowitego wyłączenia wewnętrznego thinking. Podsumowania, jeśli zostaną zwrócone, są zapisywane w osobnym polu reasoning.
+W sekcji **Ustawienia rozmowy** wybiera się jeden model dla obu stron. Aplikacja ustawia najniższy obsługiwany poziom rozumowania i pobiera publiczną wypowiedź z ustawieniem `includeThoughts: false`.
+
+| Model | Identyfikator API | `thinkingLevel` |
+|---|---|---|
+| Gemini 3.5 Flash-Lite | `gemini-3.5-flash-lite` | `minimal` |
+| Gemini 3.8 Flash | `gemini-3.8-flash` | `low` |
+| Gemini 4 Hydrogen | `gemini-4-hydrogen` | `low` |
+
+W sekcji **Konfiguracja debaty** widoczne są sumy tokenów wejściowych i wyjściowych ze wszystkich prób, dla których API zwróciło statystyki. Wyjście obejmuje także tokeny rozumowania. Liczniki pomagają porównać zużycie między modelami. Dokładne opłaty zależą od planu projektu i cennika dostawcy.
 
 Pozostałe parametry generowania, w tym temperatura, top-p i seed, korzystają z ustawień domyślnych API i nie są nadpisywane przez aplikację.
 
@@ -93,16 +98,26 @@ Cechy zachowania są przekazywane w instrukcjach agentów, niezależnie od param
 
 1. Użytkownik wypełnia scenariusz i profile obu stron, a następnie uruchamia debatę.
 2. Aplikacja zapisuje kopię konfiguracji oraz wybranego lub wylosowanego uczestnika rozpoczynającego.
-3. Pierwszy agent przedstawia stanowisko zgodnie z instrukcją otwarcia.
+3. Pierwszy agent przedstawia swoje stanowisko i wybiera jeden powód, dla którego jest ono dla niego ważne.
 4. Drugi agent otrzymuje publiczną wypowiedź pierwszego, odpowiada na nią i przedstawia własną perspektywę.
 5. Kolejne wypowiedzi powstają naprzemiennie, z uwzględnieniem dotychczasowej rozmowy.
-6. Przebieg kończy się po osiągnięciu limitu rund albo ręcznym zatrzymaniu.
+6. Debata kończy się, gdy obie strony zdecydują o zakończeniu rozmowy, upłynie limit rund lub użytkownik zatrzyma przebieg.
 
-Wspólna instrukcja określa język polski, zadanie obrony własnego stanowiska i przekonywania rozmówcy oraz zakaz wypowiadania się w imieniu drugiej strony. Agent odnosi się do argumentów przeciwnika i może zmienić zdanie, jeśli uzna je za przekonujące. Rozmowa nie wymaga osiągnięcia kompromisu ani konsensusu; utrzymanie odmiennych stanowisk jest poprawnym wynikiem debaty.
+Stałym celem rozmowy jest wymiana argumentów i próba przekonania rozmówcy. W kolejnych turach instrukcja kieruje uwagę na pytanie lub warunek drugiej strony i jeden istotny punkt sporu. Agent sam wybiera sposób reakcji. Może sprawdzić założenie na hipotetycznym przykładzie, wskazać koszt decyzji, zapytać o wyjątek, zaproponować rozwiązanie lub skorygować stanowisko.
+
+Instrukcja wskazuje scenariusz i własny profil jako źródła faktów o danej sytuacji. Gdy brakuje informacji, agent ma o nią zapytać lub wyjaśnić, jak wpłynęłaby na jego decyzję. Aplikacja nie weryfikuje prawdziwości wypowiedzi.
 
 Ustawienia rozpoczętego przebiegu pozostają niezmienne. Wznowienie korzysta z zapisanego modelu Gemini. Opcja **Użyj tych ustawień** tworzy nową konfigurację na podstawie zapisanej debaty.
 
-Archiwalne debaty utworzone przez Groq pozostają dostępne do odczytu, eksportu, usunięcia i dodawania notatek. Nie można ich wznowić. Ich ustawienia można wykorzystać w nowej debacie Gemini; oryginalny zapis zachowuje informacje o poprzednim dostawcy i modelu.
+Archiwalne debaty utworzone przez Groq można odczytać, wyeksportować lub usunąć. Ich ustawienia można skopiować do nowej debaty Gemini.
+
+### Wcześniejsze zakończenie
+
+Agent może dopisać w osobnym ostatnim wierszu `[[KONIEC]]`, gdy strony uzgodniły konkretną odpowiedź lub działanie. Zgoda co do ogólnych wartości nie wystarcza. Zakończenie bez porozumienia jest możliwe, gdy obie strony już tylko powtarzają argumenty. Przed uznaniem impasu agent ma odpowiedzieć na ostatnie nierozstrzygnięte pytanie, warunek lub propozycję, jeśli mogą zmienić decyzję lub pomóc uzgodnić wyjątek.
+
+Każdy agent ocenia przebieg na podstawie publicznej rozmowy. Tylko silnik widzi sygnał drugiej strony. Dwa sygnały w kolejnych ukończonych turach różnych agentów kończą debatę. Jeśli druga strona kontynuuje, wcześniejszy sygnał wygasa. Nie ma minimalnej liczby rund. Zwykłe pożegnania i słowo „koniec” w treści wypowiedzi nie uruchamiają tego mechanizmu.
+
+Zakończenie rozmowy nie przesądza o osiągnięciu konsensusu. W widoku debaty widać przyczynę zakończenia. Znacznik pozostaje poza dymkami i publiczną historią. Potwierdzenie zawierające wyłącznie znacznik kończy debatę bez dodawania pustej wypowiedzi.
 
 ### Osobne konteksty
 
@@ -113,24 +128,17 @@ Agent A: wspólne zasady + profil A + publiczna historia + zadanie bieżącej tu
 Agent B: wspólne zasady + profil B + publiczna historia + zadanie bieżącej tury
 ```
 
-Każdy agent otrzymuje własne wcześniejsze wypowiedzi w roli `model`, a wypowiedzi rozmówcy w roli `user`, z oznaczeniem autora w treści. Sąsiadujące fragmenty tej samej roli są łączone w jedną wiadomość z zachowaniem treści i kolejności. Dla agenta rozpoczynającego odtwarzane jest również jego pierwotne zadanie otwarcia, aby historia zaczynała się od roli `user`. Profile drugiej strony, notatki badacza i reasoning nie są włączane do publicznej historii przekazywanej modelowi.
+Każdy agent otrzymuje własne wcześniejsze wypowiedzi w roli `model`, a wypowiedzi rozmówcy w roli `user`. Pole **Nazwa** służy do oznaczania uczestników w aplikacji i zapisie debaty. Treści wpisane w opis, rolę, stanowisko, cel lub dodatkowe instrukcje trafiają do promptu zgodnie z przeznaczeniem tych pól. Sąsiadujące fragmenty tej samej roli są łączone w jedną wiadomość z zachowaniem treści i kolejności. Historia agenta rozpoczynającego zawiera stałe zadanie otwarcia w roli `user` przed jego pierwszą wypowiedzią.
 
 Historia jest przechowywana przez aplikację i przesyłana w wywołaniach API. Do obsługi dwóch agentów wystarcza jeden klucz API i jeden model. Generowanie odbywa się kolejno.
-
-### Reasoning
-
-Jeżeli reasoning jest włączone, dodatkowy tekst zwracany przez model jest zapisywany oddzielnie od publicznej odpowiedzi i dostępny w szczegółach wiadomości. Nie trafia ponownie do kontekstu żadnej strony.
-
-Reasoning stanowi dodatkowy materiał do analizy. Nie jest traktowane jako pewny zapis przyczyn zachowania modelu. Wygenerowanie samego reasoning bez publicznej odpowiedzi oznacza nieukończoną próbę, a nie pełną turę debaty.
 
 ## Interfejs
 
 ### Nowa debata
 
-- Formularz wspólnego scenariusza.
-- Dwie karty agentów obok siebie.
-- Suwaki cech z opisami znaczenia wartości.
-- Pole limitu generacji i checkbox reasoning dla każdej strony.
+- Temat debaty, opcjonalny opis i stanowiska obu stron.
+- Rozwijane ustawienia rozmowy z opcjonalnym pytaniem, wyborem modelu, limitem rund i wyborem rozpoczynającego.
+- Rozwijane sekcje cech zachowania i ustawień agenta.
 - Podgląd instrukcji wynikowych.
 - Przycisk rozpoczęcia debaty i informacja o konfiguracji klucza Gemini.
 - Przykładowe konfiguracje: polityka migracyjna oraz spór o pożyczony długopis.
@@ -141,31 +149,25 @@ Reasoning stanowi dodatkowy materiał do analizy. Nie jest traktowane jako pewny
 - Dymki odróżniające agentów nazwą i kolorem.
 - Tekst pojawiający się podczas generowania.
 - Numer rundy, aktywny agent i status przebiegu.
-- Podgląd ustawień w trybie tylko do odczytu.
-- Rozwijane reasoning i metadane przy wiadomościach.
-- Podgląd dokładnego żądania wysłanego w wybranej próbie generowania.
+- Rozwijany podgląd konfiguracji pod rozmową.
 - Automatyczne przewijanie do najnowszej wypowiedzi z możliwością wyłączenia.
-- Oddzielna lista nieukończonych prób i powodów błędów.
+- Komunikaty o błędach i ponowieniach.
 
 | Przycisk | Działanie |
 |---|---|
 | Pauza | Kończy bieżącą wypowiedź i wstrzymuje kolejną |
 | Wznów | Kontynuuje automatyczne generowanie |
-| Jedna wypowiedź | Generuje jedną turę i pozostawia debatę w pauzie |
+| Jedna wypowiedź | Generuje jedną turę i wstrzymuje debatę, jeśli nadal trwa |
 | Zatrzymaj | Kończy przebieg i przerywa odbieranie bieżącej odpowiedzi |
 
 ### Historia
 
-- Lista zapisanych debat z nazwą, datą i statusem.
+- Lista zapisanych debat z nazwą, datą, modelem i statusem.
 - Wyszukiwanie po nazwie.
-- Odczyt całej rozmowy, konfiguracji i szczegółów generowania.
+- Odczyt całej rozmowy i konfiguracji.
 - Użycie ustawień poprzedniego przebiegu do utworzenia nowej debaty.
-- Krótkie notatki do debaty.
-- Ręczne oznaczenie wyniku: nieocenione, konsensus, częściowa zgodność lub brak konsensusu.
 - Pobranie pojedynczej debaty jako pliku JSON.
-- Usunięcie debaty wraz z wypowiedziami, próbami generowania i notatkami po potwierdzeniu. Aktywny przebieg wymaga najpierw pauzy lub zatrzymania.
-
-Ocena wyniku jest oddzielona od statusu wykonania. Aplikacja nie rozpoznaje konsensusu automatycznie na podstawie treści wypowiedzi. Notatki i ocena badacza nie są przekazywane agentom.
+- Usunięcie debaty po potwierdzeniu. Aktywny przebieg wymaga najpierw pauzy lub zatrzymania.
 
 ## Zapis i eksport JSON
 
@@ -178,13 +180,14 @@ Eksport JSON zawiera:
 - pełną konfigurację scenariusza i obu agentów;
 - dostawcę, identyfikator modelu oraz dostępne metadane jego wersji;
 - faktycznie wysłane instrukcje i historię dla poszczególnych prób generowania;
-- publiczne wiadomości z autorami, numerami tur i rund;
-- reasoning, jeśli zostało zwrócone;
+- publiczne wiadomości z autorami, numerami tur i rund oraz decyzją o zakończeniu rozmowy (`end_requested`);
+- potwierdzenie zakończenia w próbie generowania (`end_confirmed`) oraz oryginalną odpowiedź (`raw_content`), jeśli różni się od tekstu publicznego;
+- podsumowania rozumowania ze starszych zapisów, jeśli zostały zebrane;
 - parametry generowania, czasy i dostępne statystyki tokenów;
 - informacje o błędach, ponowieniach i nieukończonych odpowiedziach;
-- notatki i ręczną ocenę wyniku.
+- wcześniej zapisane notatki i ocenę wyniku, jeśli zostały dodane.
 
-Eksport nie zawiera klucza API. Oryginalne wypowiedzi i konfiguracja przebiegu nie podlegają edycji; notatki i ocena są zapisywane osobno.
+Oryginalne wypowiedzi i konfiguracja rozpoczętego przebiegu są dostępne do odczytu.
 
 ## Architektura i technologie
 
@@ -198,14 +201,14 @@ flowchart LR
 | Element | Technologia | Odpowiedzialność |
 |---|---|---|
 | Interfejs | React, TypeScript, Vite | Formularze, widok rozmowy i historia |
-| Komponenty interfejsu | Lokalne komponenty w konwencji shadcn/ui, Radix UI, Tailwind CSS | Pola, suwaki, przyciski, rozwijane panele i style |
+| Komponenty interfejsu | Lokalne komponenty w konwencji shadcn/ui, Radix UI, Tailwind CSS | Pola, wybór poziomu cech, przyciski, rozwijane panele i style |
 | Backend | Python, FastAPI, Pydantic | Walidacja danych, sterowanie debatą i lokalne API |
 | Komunikacja z modelem | HTTPX i Gemini REST API | Wywołania API, strumieniowanie i odczyt statystyk tokenów |
 | Dane | SQLite | Przebiegi, konfiguracje, wiadomości i metadane |
 | Aktualizacje interfejsu | Server-Sent Events (SSE) | Przesyłanie tekstu i statusów do przeglądarki |
 | Uruchamianie | Docker, Docker Compose | Budowanie aplikacji, uruchomienie kontenera i trwały zapis danych |
 
-Aplikacja korzysta z modelu `gemini-3.5-flash-lite`. Identyfikator znajduje się w stałej `MODEL_ID` w `backend/app/models.py`. Model działa w usłudze Gemini; lokalne środowisko nie wymaga GPU ani pobierania wag.
+Listę modeli `GEMINI_MODELS` i domyślny identyfikator `MODEL_ID` definiuje plik `backend/app/models.py`. Model działa w usłudze Gemini. Lokalne środowisko nie wymaga GPU ani pobierania wag.
 
 Dostęp do generowania wymaga klucza `GEMINI_API_KEY`. Rozliczenie i limity wynikają z ustawień projektu w Google AI Studio; aplikacja nie aktywuje płatnego planu. Abonament aplikacji Gemini lub Google AI Pro nie określa sam w sobie limitów API.
 
@@ -280,10 +283,12 @@ deweloperski. Podanie choć jednej zmiennej wymaga poprawnego kompletu danych.
 
 ### Limity i błędy
 
-Darmowe API ma limity zapytań oraz tokenów. Obejmują one wspólnie wywołania obu agentów. Ponowne przesyłanie historii przy kolejnych turach również zużywa pulę wejściową.
+Limity dotyczą projektu i zależą od modelu. Pełne 10 rund wymaga 20 zapytań bez ponowień. Obaj agenci korzystają ze wspólnej puli. Ponowne przesyłanie historii przy kolejnych turach również zużywa pulę wejściową. Bieżące limity zapytań na minutę (RPM), tokenów wejściowych na minutę (TPM) i zapytań dziennie (RPD) pokazuje [Google AI Studio](https://aistudio.google.com/rate-limit).
 
 - Przy tymczasowym ograniczeniu API aplikacja automatycznie ponawia żądanie po 1, 2, 4, a następnie co 5 minut. Jeśli dostawca wskazuje dłuższy czas oczekiwania, aplikacja respektuje go z dwusekundowym zapasem.
-- Oczekiwanie pokazuje termin następnej próby i nie kończy się po ustalonej liczbie odmów. Pauza i zatrzymanie przerywają je od razu. Po udanej wypowiedzi odstępy ponowień wracają do wartości początkowej.
+- Jeśli Gemini w szczegółach błędu 429 jednoznacznie wskazuje limit dzienny, aplikacja zapisuje stan i wstrzymuje debatę. Po odnowieniu puli przycisk **Wznów** kontynuuje rozmowę od ostatniej ukończonej wypowiedzi z tym samym modelem.
+- Przy chwilowej niedostępności Gemini (HTTP 502, 503 lub 504) aplikacja ponawia tę samą turę najwyżej trzy razy, po 5, 15 i 45 sekundach. Jeśli Gemini wskazuje dłuższy czas, aplikacja go respektuje. Po wyczerpaniu prób debata przechodzi w pauzę.
+- Oczekiwanie pokazuje termin następnej próby. Pauza i zatrzymanie przerywają oczekiwanie od razu. Po udanej wypowiedzi liczniki ponowień wracają do wartości początkowej.
 - Żądanie jawnie odrzucone jako zbyt duże zatrzymuje przebieg z osobnym komunikatem. Samo czekanie nie usuwa tego ograniczenia; historia pozostaje zachowana w całości.
 - W Gemini odczytywane są zarówno nagłówek `Retry-After`, jak i czas z `google.rpc.RetryInfo`. Zablokowana przez dostawcę odpowiedź pozostaje nieudaną próbą i nie trafia do kontekstu rozmówcy.
 - Błędy uwierzytelnienia, niedostępność modelu i zbyt długie żądanie są pokazywane z czytelną przyczyną.
@@ -339,11 +344,11 @@ Podział rozdziela interfejs, przebieg rozmowy, składanie instrukcji, klienta G
 2. `backend/app/main.py` odbiera żądanie. Modele Pydantic z `models.py` sprawdzają wymagane pola i zakresy wartości.
 3. `simulation.py` zapisuje nową debatę i uruchamia zadanie `asyncio`. Silnik wybiera kolejnego uczestnika na podstawie liczby ukończonych tur.
 4. `prompts.py` składa systemową instrukcję tego agenta, opisy cech, publiczną historię oraz zadanie bieżącej tury. Nie dołącza profilu drugiej strony, reasoning ani notatek badacza.
-5. `gemini_client.py` wysyła żądanie HTTPS i odbiera strumień odpowiedzi. Oddziela publiczny tekst od podsumowań reasoning, odczytuje tokeny i zamienia błędy API na komunikaty aplikacji. Nie prowadzi samodzielnie debaty ani nie ponawia żądań.
-6. `simulation.py` aktualizuje próbę generowania, a po prawidłowym zakończeniu dodaje publiczną wypowiedź. `storage.py` zapisuje stan jako dokument JSON w tabeli SQLite `debates`.
+5. `gemini_client.py` wysyła żądanie HTTPS, odczytuje publiczny tekst i statystyki tokenów oraz zamienia błędy API na komunikaty aplikacji.
+6. `simulation.py` aktualizuje próbę generowania, oddziela tekst publiczny od sygnału zakończenia i sprawdza decyzje obu stron. `storage.py` zapisuje stan jako dokument JSON w tabeli SQLite `debates`.
 7. `main.py` przesyła aktualizacje przez SSE. `frontend/src/pages/Conversation.tsx` odbiera je i aktualizuje dymki oraz status. Następnie silnik rozpoczyna turę drugiego agenta.
 
-`App.tsx` obsługuje nawigację, stan połączenia i wspólny układ. `History.tsx` wyświetla zapisane debaty i umożliwia usuwanie. `components/AgentCard.tsx` zawiera formularz profilu, a `components/AttemptDetails.tsx` pokazuje reasoning, metadane i dokładne żądanie wybranej próby. `defaults.ts` zawiera wartości początkowe i przykładowe scenariusze, a `styles.css` motywy oraz układ strony.
+`App.tsx` obsługuje nawigację, stan połączenia i wspólny układ. `History.tsx` wyświetla zapisane debaty i umożliwia usuwanie. `components/AgentCard.tsx` zawiera formularz profilu. `defaults.ts` zawiera wartości początkowe i przykładowe scenariusze, a `styles.css` motywy oraz układ strony.
 
 W aplikacji nie działają dwa osobne procesy modeli. Obaj agenci używają tego samego Gemini API, ale otrzymują różne instrukcje i własną interpretację ról w historii. Kontekst jest składany lokalnie przed każdą turą. Zamknięcie karty przeglądarki nie zatrzymuje zadania w backendzie. Pauza, krok i zatrzymanie są obsługiwane przez silnik, a nie przez interfejs.
 
@@ -373,6 +378,6 @@ npm run test:e2e
 
 Testy backendu obejmują kolejność i limit tur, izolację profili oraz reasoning, pauzę i pojedynczy krok, zatrzymanie, ponowienia po limitach API, odzyskiwanie po restarcie, walidację i eksport. Testy klienta Gemini korzystają z HTTPX z kontrolowanymi odpowiedziami HTTP. Sprawdzana jest również zgodność ze starszymi zapisami i blokada wznawiania debat z nieobsługiwanego API.
 
-Testy przeglądarkowe uruchamiają osobny backend na porcie `8765`, z tymczasową bazą i deterministycznym klientem testowym zdefiniowanym wyłącznie w `backend/tests/ui_server.py`. Sprawdzają formularz, strumieniowanie, sterowanie, zapis notatek, historię, eksport, archiwalne debaty i mały ekran. Nie wymagają klucza ani nie wysyłają zapytań do usług zewnętrznych. Rzeczywiste generowanie wymaga klucza API.
+Testy przeglądarkowe uruchamiają osobny backend na porcie `8765`, z tymczasową bazą i deterministycznym klientem testowym zdefiniowanym wyłącznie w `backend/tests/ui_server.py`. Sprawdzają formularz podstawowy, ustawienia zaawansowane, strumieniowanie, sterowanie, historię, eksport, archiwalne debaty i mały ekran. Rzeczywiste generowanie wymaga klucza API.
 
 Podczas pracy nad interfejsem można uruchomić `uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000` z katalogu repozytorium oraz `npm run dev` z `frontend/`. Vite przekazuje zapytania `/api` do backendu. Klucz `GEMINI_API_KEY` należy wtedy ustawić jako zmienną środowiskową procesu backendu; plik `.env` jest automatycznie odczytywany przez Docker Compose, a nie przez ten bezpośredni start.

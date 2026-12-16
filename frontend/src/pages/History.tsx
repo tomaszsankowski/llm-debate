@@ -1,22 +1,17 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Download, History as HistoryIcon, Plus, Search, Trash2 } from 'lucide-react'
 import { api, date } from '../api/client'
-import { outcomeLabels, StatusBadge } from '../components/StatusBadge'
+import { StatusBadge } from '../components/StatusBadge'
 import { Button, Input, Loading, Notice } from '../components/ui'
 import type { Summary } from '../types'
 
-export function History() {
+export function History({ models }: { models: Record<string, string> }) {
   const [items, setItems] = useState<Summary[] | null>(null)
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)
   async function deleteDebate(item: Summary) {
-    if (
-      !window.confirm(
-        `Usunąć debatę „${item.name}”? Rozmowa, próby generowania i notatki zostaną trwale usunięte.`,
-      )
-    )
-      return
+    if (!window.confirm(`Trwale usunąć debatę „${item.name}” wraz z jej przebiegiem?`)) return
     setDeleting(item.id)
     setError('')
     try {
@@ -54,13 +49,7 @@ export function History() {
   return (
     <>
       <div className="page-heading">
-        <div>
-          <span className="eyebrow">Archiwum eksperymentów</span>
-          <h1>
-            Historia debat<span className="accent-dot">.</span>
-          </h1>
-          <p>Wróć do rozmów, porównaj stanowiska i zachowaj materiał do analizy.</p>
-        </div>
+        <h1>Historia debat</h1>
         <Button asChild>
           <a href="#/new">
             <Plus size={17} /> Nowa debata
@@ -68,20 +57,6 @@ export function History() {
         </Button>
       </div>
       {error && <Notice error>{error}</Notice>}
-      <div className="history-stats">
-        <div>
-          <span>Wszystkie debaty</span>
-          <strong>{items?.length ?? '—'}</strong>
-        </div>
-        <div>
-          <span>Zakończone</span>
-          <strong>{items?.filter((item) => item.status === 'completed').length ?? '—'}</strong>
-        </div>
-        <div>
-          <span>Zapisane wypowiedzi</span>
-          <strong>{items?.reduce((sum, item) => sum + item.turns, 0) ?? '—'}</strong>
-        </div>
-      </div>
       <section className="card history-card">
         <div className="history-toolbar">
           <h2>
@@ -126,7 +101,6 @@ export function History() {
                   <th>Debata</th>
                   <th>Status</th>
                   <th>Przebieg</th>
-                  <th>Ocena badacza</th>
                   <th>
                     <span className="sr-only">Akcje</span>
                   </th>
@@ -139,7 +113,10 @@ export function History() {
                       <a className="debate-link" href={`#/debate/${item.id}`}>
                         {item.name}
                       </a>
-                      <span className="history-date">{date(item.created_at)}</span>
+                      <span className="history-date">
+                        {date(item.created_at)}
+                        {item.model && ` · ${models[item.model] ?? item.model}`}
+                      </span>
                     </td>
                     <td>
                       <StatusBadge status={item.status} />
@@ -147,9 +124,6 @@ export function History() {
                     <td>
                       {item.turns} / {item.rounds * 2}
                       <span className="history-date">wypowiedzi</span>
-                    </td>
-                    <td>
-                      <span className="outcome-label">{outcomeLabels[item.outcome]}</span>
                     </td>
                     <td>
                       <div className="button-row">

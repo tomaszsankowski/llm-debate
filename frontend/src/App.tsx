@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowUpRight,
-  FlaskConical,
   History as HistoryIcon,
   MessageSquare,
   Plus,
@@ -90,22 +89,6 @@ export default function App() {
             <ArrowUpRight size={16} />
           </a>
         )}
-        <div className="sidebar-bottom">
-          <FlaskConical size={22} />
-          <p>
-            Dwie perspektywy.
-            <br />
-            Przestrzeń na argumenty.
-          </p>
-          <div className="model-line">
-            Gemini <span>·</span> Flash-Lite
-          </div>
-          <small>
-            Dane zapisują się lokalnie.
-            <br />
-            Generowanie odbywa się przez API.
-          </small>
-        </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
@@ -147,7 +130,7 @@ export default function App() {
               settings={settings}
             />
           ) : route === '/history' ? (
-            <History />
+            <History models={settings.models} />
           ) : (
             <NewDebate
               key={copy?.version || 'new'}

@@ -3,32 +3,59 @@ import { ArrowRight, BookOpen, Eye, LoaderCircle, RotateCcw, Sparkles } from 'lu
 import { AgentCard } from '../components/AgentCard'
 import { Button, Field, Input, Notice, Select, Textarea } from '../components/ui'
 import { api, navigate } from '../api/client'
-import { emptyConfig, example, DEFAULT_OUTPUT_TOKENS } from '../defaults'
-import type { Config, Debate, Health, Settings } from '../types'
+import { emptyConfig, example, migrateLegacyTraits, DEFAULT_OUTPUT_TOKENS } from '../defaults'
+import type { Agent, Config, Debate, Health, Settings } from '../types'
 
-const DRAFT_KEY = 'llm-debate.draft.v3'
-function restoreConfig(saved: Config): Config {
+const DRAFT_KEY = 'llm-debate.draft.v6'
+function restoreConfig(saved: Config, settings: Settings): Config {
   const clean = { ...saved } as Config & {
     provider?: string
-    model?: string
     target_words?: number
+    goal?: string
+    opening?: string
+  }
+  if (clean.provider === 'groq' || !Object.hasOwn(settings.models, clean.model)) {
+    clean.model = settings.model
   }
   delete clean.provider
-  delete clean.model
   delete clean.target_words
-  return { ...emptyConfig(), ...clean }
+  delete clean.goal
+  delete clean.opening
+  clean.agents = [...saved.agents]
+  for (const [index, agent] of saved.agents.entries()) {
+    const restored = { ...agent } as Agent & { reasoning?: boolean }
+    delete restored.reasoning
+    clean.agents[index] = restored
+  }
+  return { ...emptyConfig(settings.model), ...clean }
 }
-function loadDraft(): Config {
+function loadDraft(settings: Settings): Config {
   try {
     const current = localStorage.getItem(DRAFT_KEY)
+    const v5 = localStorage.getItem('llm-debate.draft.v5')
+    const v4 = localStorage.getItem('llm-debate.draft.v4')
+    const v3 = localStorage.getItem('llm-debate.draft.v3')
     const previous = localStorage.getItem('llm-debate.draft.v2')
     const saved = JSON.parse(
-      current || previous || localStorage.getItem('llm-debate.draft.v1') || 'null',
+      current ||
+        v5 ||
+        v4 ||
+        v3 ||
+        previous ||
+        localStorage.getItem('llm-debate.draft.v1') ||
+        'null',
     )
     if (saved?.agents?.length === 2 && saved?.agents[0]?.traits) {
-      const restored = restoreConfig(saved)
+      const restored = restoreConfig(
+        current || v5 || v4 ? saved : migrateLegacyTraits(saved),
+        settings,
+      )
       if (!current) {
-        const oldDefaults = previous ? [65536] : [1024, 2048, 65536]
+        const oldDefaults = v5 ? [768] : [4096]
+        if (!v5 && !v4 && !v3) {
+          oldDefaults.push(65536)
+          if (!previous) oldDefaults.push(1024, 2048)
+        }
         for (const agent of restored.agents) {
           if (oldDefaults.includes(agent.max_tokens)) agent.max_tokens = DEFAULT_OUTPUT_TOKENS
         }
@@ -38,7 +65,7 @@ function loadDraft(): Config {
   } catch {
     /* Storage may be unavailable. */
   }
-  return emptyConfig()
+  return emptyConfig(settings.model)
 }
 
 export function NewDebate({
@@ -53,12 +80,15 @@ export function NewDebate({
   onStarted: () => void
 }) {
   const [config, setConfig] = useState<Config>(() =>
-    initial ? restoreConfig(initial) : loadDraft(),
+    initial ? restoreConfig(initial, settings) : loadDraft(settings),
   )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState<'start' | 'preview' | null>(null)
-  const [preview, setPreview] = useState<{ agents: string[]; opening: string } | null>(null)
-  const [showPreview, setShowPreview] = useState(false)
+  const [preview, setPreview] = useState<{
+    agents: string[]
+    opening: string
+    reply: string
+  } | null>(null)
   useEffect(() => {
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(config))
@@ -77,7 +107,6 @@ export function NewDebate({
     try {
       if (action === 'preview') {
         setPreview(await api('/prompts/preview', { method: 'POST', body: JSON.stringify(config) }))
-        setShowPreview(true)
       } else {
         const debate = await api<Debate>('/debates', {
           method: 'POST',
@@ -96,16 +125,7 @@ export function NewDebate({
   return (
     <div className="new-page">
       <div className="page-heading">
-        <div>
-          <span className="eyebrow">Przestrzeń eksperymentu</span>
-          <h1>
-            Nowa debata<span className="accent-dot">.</span>
-          </h1>
-          <p>Zdefiniuj konflikt. Nadaj stronom głos. Obserwuj, jak zmienia się rozmowa.</p>
-        </div>
-        <span className="mode-pill">
-          <span /> 2 agentów · język polski
-        </span>
+        <h1>Nowa debata</h1>
       </div>
       {!health.api_key_configured && (
         <Notice>
@@ -125,20 +145,25 @@ export function NewDebate({
         <span>
           <Sparkles size={16} /> Zacznij od przykładu
         </span>
-        <Button variant="ghost" size="small" onClick={() => setConfig(example('migration'))}>
+        <Button
+          variant="ghost"
+          size="small"
+          onClick={() => setConfig(example('migration', config.model))}
+        >
           Polityka migracyjna <ArrowRight size={14} />
         </Button>
-        <Button variant="ghost" size="small" onClick={() => setConfig(example('pen'))}>
+        <Button
+          variant="ghost"
+          size="small"
+          onClick={() => setConfig(example('pen', config.model))}
+        >
           Spór o długopis <ArrowRight size={14} />
         </Button>
         <Button
           className="reset-button"
           variant="ghost"
           size="small"
-          onClick={() => {
-            setConfig(emptyConfig())
-            setShowPreview(false)
-          }}
+          onClick={() => setConfig(emptyConfig(settings.model))}
         >
           <RotateCcw size={14} /> Wyczyść
         </Button>
@@ -152,42 +177,28 @@ export function NewDebate({
       >
         <section className="card scenario-card">
           <div className="section-heading">
-            <span className="section-number">01</span>
-            <div>
-              <h2>Wspólny scenariusz</h2>
-              <p>Punkt wyjścia, który znają obie strony.</p>
-            </div>
+            <h2>Scenariusz</h2>
           </div>
           <div className="form-grid">
-            <Field label="Nazwa debaty">
-              <Input
-                required
-                maxLength={160}
-                value={config.name}
-                onChange={(e) => change('name', e.target.value)}
-              />
-            </Field>
-            <Field label="Temat">
+            <Field label="Temat debaty" className="full-width">
               <Input
                 required
                 maxLength={12000}
-                placeholder="Np. polityka migracyjna, konflikt w pracy…"
+                placeholder="Np. czy można pożyczyć cudzą rzecz bez pytania?"
                 value={config.topic}
-                onChange={(e) => change('topic', e.target.value)}
-              />
-            </Field>
-            <Field label="Pytanie do rozstrzygnięcia" className="full-width">
-              <Input
-                required
-                maxLength={12000}
-                placeholder="O jaką konkretnie kwestię spierają się strony?"
-                value={config.question}
-                onChange={(e) => change('question', e.target.value)}
+                onChange={(e) => {
+                  const topic = e.target.value
+                  setConfig((old) => ({
+                    ...old,
+                    topic,
+                    name: Array.from(topic.trim()).slice(0, 160).join(''),
+                  }))
+                }}
               />
             </Field>
             <Field
-              label="Wspólny kontekst"
-              hint="Fakty i założenia dostępne obu agentom. Pole opcjonalne."
+              label="Opis debaty"
+              hint="Opcjonalne okoliczności znane obu stronom."
               className="full-width"
             >
               <Textarea
@@ -201,20 +212,32 @@ export function NewDebate({
           </div>
           <details className="advanced scenario-advanced">
             <summary>
-              Przebieg rozmowy{' '}
+              Ustawienia rozmowy{' '}
               <span>
-                {config.rounds} rund · rozpoczyna{' '}
+                {settings.models[config.model]} · do {config.rounds} rund · rozpoczyna{' '}
                 {config.first_speaker === 'random' ? 'losowanie' : `agent ${config.first_speaker}`}
               </span>
             </summary>
             <div className="advanced-content form-grid">
-              <Field label="Cel rozmowy" className="full-width">
+              <Field label="Pytanie do rozstrzygnięcia (opcjonalne)" className="full-width">
                 <Input
-                  required
                   maxLength={12000}
-                  value={config.goal}
-                  onChange={(e) => change('goal', e.target.value)}
+                  value={config.question}
+                  onChange={(e) => change('question', e.target.value)}
                 />
+              </Field>
+              <Field
+                label="Model dla obu agentów"
+                className="full-width"
+                hint="Wybór obowiązuje przez całą debatę. Każdy model ma własne limity API."
+              >
+                <Select value={config.model} onChange={(e) => change('model', e.target.value)}>
+                  {Object.entries(settings.models).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </Select>
               </Field>
               <Field label="Rozpoczynający">
                 <Select
@@ -228,7 +251,10 @@ export function NewDebate({
                   <option value="random">Losowanie</option>
                 </Select>
               </Field>
-              <Field label="Limit rund" hint="1 runda = po jednej wypowiedzi obu stron.">
+              <Field
+                label="Limit rund"
+                hint={`Do ${config.rounds * 2} zapytań API bez ponowień. Rozmowa może skończyć się wcześniej.`}
+              >
                 <Input
                   type="number"
                   required
@@ -238,24 +264,11 @@ export function NewDebate({
                   onChange={(e) => change('rounds', Number(e.target.value))}
                 />
               </Field>
-              <Field label="Instrukcja otwarcia" className="full-width">
-                <Textarea
-                  required
-                  maxLength={12000}
-                  rows={2}
-                  value={config.opening}
-                  onChange={(e) => change('opening', e.target.value)}
-                />
-              </Field>
             </div>
           </details>
         </section>
         <div className="section-heading outside-heading">
-          <span className="section-number">02</span>
-          <div>
-            <h2>Dwie perspektywy</h2>
-            <p>Każda strona broni swojego stanowiska. Zmiana zdania wynika z argumentów.</p>
-          </div>
+          <h2>Uczestnicy</h2>
         </div>
         <div className="agents-grid">
           {config.agents.map((agent, index) => (
@@ -275,7 +288,7 @@ export function NewDebate({
           ))}
         </div>
         {error && <Notice error>{error}</Notice>}
-        {showPreview && preview && (
+        {preview && (
           <section className="card preview-card">
             <div className="section-heading">
               <BookOpen size={22} />
@@ -293,12 +306,13 @@ export function NewDebate({
               </details>
             ))}
             <p className="subtle">Zadanie pierwszej tury: {preview.opening}</p>
+            <p className="subtle">Zadanie kolejnych tur: {preview.reply}</p>
           </section>
         )}
         <div className="start-bar">
           <div>
-            <strong>{config.rounds * 2} wypowiedzi</strong>
-            <span>Gemini · {settings.model} · automatyczny zapis</span>
+            <strong>Do {config.rounds * 2} wypowiedzi</strong>
+            <span>{settings.models[config.model]} · automatyczny zapis</span>
           </div>
           <div className="button-row">
             <Button

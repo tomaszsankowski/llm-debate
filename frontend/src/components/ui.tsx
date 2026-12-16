@@ -1,12 +1,10 @@
 // Local shadcn/ui-style primitives, composed with Radix and class-variance-authority.
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
-import * as SliderPrimitive from '@radix-ui/react-slider'
-import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { Check, AlertCircle, LoaderCircle } from 'lucide-react'
+import { AlertCircle, LoaderCircle } from 'lucide-react'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -76,43 +74,6 @@ export function Field({
           {hint}
         </span>
       )}
-    </div>
-  )
-}
-export function Slider(props: React.ComponentProps<typeof SliderPrimitive.Root>) {
-  return (
-    <SliderPrimitive.Root {...props} className={cn('slider', props.className)}>
-      <SliderPrimitive.Track className="slider-track">
-        <SliderPrimitive.Range className="slider-range" />
-      </SliderPrimitive.Track>
-      <SliderPrimitive.Thumb className="slider-thumb" aria-label={props['aria-label']} />
-    </SliderPrimitive.Root>
-  )
-}
-export function Checkbox({
-  children,
-  checked,
-  onCheckedChange,
-  id,
-}: {
-  children: React.ReactNode
-  checked: boolean
-  onCheckedChange: (value: boolean) => void
-  id: string
-}) {
-  return (
-    <div className="checkbox-row">
-      <CheckboxPrimitive.Root
-        id={id}
-        className="checkbox"
-        checked={checked}
-        onCheckedChange={(value) => onCheckedChange(value === true)}
-      >
-        <CheckboxPrimitive.Indicator>
-          <Check size={13} />
-        </CheckboxPrimitive.Indicator>
-      </CheckboxPrimitive.Root>
-      <label htmlFor={id}>{children}</label>
     </div>
   )
 }

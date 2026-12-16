@@ -6,6 +6,7 @@ import pytest
 from app import simulation
 from app.gemini_client import GeminiError
 from app.models import Annotation
+from app.prompts import END_MARKER, REPLY_INSTRUCTION, parse_reply
 from app.simulation import Conflict, Engine, now
 from app.storage import Storage
 from tests.helpers import FakeGemini, config, finish
@@ -45,13 +46,110 @@ async def test_turns_private_profiles_and_exact_requests(storage, first):
             (item["role"], part["text"])
             for item in request["contents"]
             for part in item["parts"]
-            if part["text"].startswith("[")
+            if not part["text"].startswith("Zadanie bieżącej tury:")
         ]
         assert len(native_messages) == n
         for (role, content), original in zip(native_messages, result["messages"][:n], strict=True):
             assert role == ("model" if original["agent_index"] == index else "user")
-            assert content.endswith(original["content"])
+            assert content == original["content"]
     assert "request" not in engine.view(debate["id"])["attempts"][0]
+
+
+async def test_both_agents_end_pen_dispute_before_round_limit(storage):
+    provider = FakeGemini(
+        [
+            {"content": "[Anna, strona A]\nZapytaj, zanim weźmiesz mój długopis."},
+            {"content": "Następnym razem zapytam.\n[[KONIEC]]"},
+            {"content": "[Anna, strona A] To mi wystarczy.\r\n  [[KONIEC]] \n"},
+        ]
+    )
+    engine = Engine(storage, provider)
+    debate = await engine.create(config(rounds=10))
+    await finish(engine)
+    result = storage.get(debate["id"])
+    assert result["status"] == "completed"
+    assert result["reason"] == "Obie strony zakończyły rozmowę."
+    assert result["annotations"]["outcome"] == "unrated"
+    assert len(provider.requests) == 3
+    assert [m["content"] for m in result["messages"]] == [
+        "Zapytaj, zanim weźmiesz mój długopis.",
+        "Następnym razem zapytam.",
+        "To mi wystarczy.",
+    ]
+    assert [m["end_requested"] for m in result["messages"]] == [False, True, True]
+    assert result["attempts"][-1]["end_confirmed"]
+    assert END_MARKER in result["attempts"][-1]["raw_content"]
+    assert "raw_content" not in engine.view(debate["id"])["attempts"][-1]
+    last = provider.requests[-1]["contents"]
+    assert last[-2]["parts"][0]["text"] == result["messages"][0]["content"]
+    assert last[-1]["parts"][0]["text"] == "Następnym razem zapytam."
+    assert last[-1]["parts"][-1]["text"] == f"Zadanie bieżącej tury: {REPLY_INSTRUCTION}"
+    with pytest.raises(Conflict):
+        await engine.control(debate["id"], "resume")
+
+
+async def test_unconfirmed_end_expires_and_words_do_not_end_debate(storage):
+    provider = FakeGemini(
+        [
+            {"content": "Do widzenia!\n[[KONIEC]]"},
+            {"content": "Cytujesz „[[KONIEC]]”, ale kto odda długopis?"},
+            {"content": "Oddam go ja.\n[[KONIEC]]"},
+            {"content": "Koniec. Do zobaczenia!"},
+        ]
+    )
+    engine = Engine(storage, provider)
+    debate = await engine.create(config(rounds=3, first_speaker="B"))
+    await finish(engine)
+    result = storage.get(debate["id"])
+    assert result["reason"] == "Osiągnięto limit rund."
+    assert len(result["messages"]) == 6
+    for request in provider.requests[1:]:
+        task = request["contents"][-1]["parts"][-1]["text"]
+        assert task == f"Zadanie bieżącej tury: {REPLY_INSTRUCTION}"
+
+
+async def test_pending_end_survives_pause_restart_and_incomplete_confirmation(storage):
+    provider = FakeGemini([{"content": "Dziękuję.\n[[KONIEC]]"}], block=True)
+    engine = Engine(storage, provider)
+    debate = await engine.create(config(rounds=10))
+    await provider.started.wait()
+    assert engine.view(debate["id"])["attempts"][0]["content"] == "Dziękuję."
+    await engine.control(debate["id"], "pause")
+    provider.release.set()
+    await finish(engine)
+    await engine.close()
+    provider = FakeGemini(
+        [
+            {"content": "Urwane.\n[[KONIEC]]", "finish_reason": "length"},
+            {"content": "[[KONIEC]]"},
+        ]
+    )
+    engine = Engine(storage, provider)
+    await engine.control(debate["id"], "step")
+    await finish(engine)
+    assert storage.get(debate["id"])["status"] == "error"
+    await engine.control(debate["id"], "step")
+    await finish(engine)
+    result = storage.get(debate["id"])
+    assert provider.requests[0] == provider.requests[1]
+    assert result["status"] == "completed"
+    assert result["attempts"][-1]["end_confirmed"]
+    assert len(result["messages"]) == 1
+
+
+def test_stream_hides_split_signature_and_marker_but_preserves_quotes():
+    raw = "[Anna, strona A]\nTo wszystko.\n[[KONIEC]]"
+    for i in range(len(raw) + 1):
+        visible, _ = parse_reply(raw[:i], "Anna", 0, streaming=True)
+        assert "To wszystko.".startswith(visible)
+    for text in (
+        "Mówię o [[KONIEC]]",
+        "Cytat:\n[[KONIEC]]\nCo o nim myślisz?",
+        "Napisałeś [Anna, strona A] w treści.",
+        "[Bartek, strona B] to twój podpis.",
+        "[Ważne] Czy to już koniec?",
+    ):
+        assert parse_reply(text, "Anna", 0) == (text, False)
 
 
 async def test_pause_finishes_current_turn_then_step_and_resume(storage):
@@ -90,6 +188,41 @@ async def test_stop_records_partial_without_public_turn(storage):
     assert result["attempts"][0]["status"] == "interrupted"
     assert result["attempts"][0]["content"] == "Publiczna wypowiedź."
     assert engine.active_id is None
+
+
+@pytest.mark.parametrize(
+    "model, level",
+    [
+        ("gemini-3.5-flash-lite", "minimal"),
+        ("gemini-3.8-flash", "low"),
+        ("gemini-4-hydrogen", "low"),
+    ],
+)
+async def test_model_survives_daily_limit_and_resume(storage, model, level):
+    client = FakeGemini([{}, GeminiError("daily_limit", "Dzienny limit.")])
+    engine = Engine(storage, client)
+    debate = await engine.create(config(model=model, rounds=2))
+    await finish(engine)
+    saved = storage.get(debate["id"])
+    assert saved["status"] == "paused"
+    assert saved["reason"] == "Dzienny limit."
+    assert saved["retry_at"] is None
+    assert len(saved["messages"]) == 1
+    assert len(client.requests) == 2
+    assert storage.list()[0]["model"] == saved["model"] == saved["config"]["model"] == model
+    engine = Engine(storage, client)
+    await engine.control(debate["id"], "resume")
+    await finish(engine)
+    result = storage.get(debate["id"])
+    assert result["status"] == "completed"
+    assert [m["turn"] for m in result["messages"]] == [1, 2, 3, 4]
+    assert client.requests[1] == client.requests[2]
+    for request in client.requests:
+        assert request["model"] == model
+        assert request["generationConfig"]["thinkingConfig"] == {
+            "thinkingLevel": level,
+            "includeThoughts": False,
+        }
 
 
 async def test_saved_model_is_preserved_on_resume_and_client_is_closed(storage):
@@ -189,9 +322,32 @@ async def test_rate_limit_keeps_retrying_and_resets_after_success(storage, monke
     assert all(request == provider.requests[0] for request in provider.requests[:6])
 
 
+async def test_service_unavailability_retries_same_turn_then_pauses(storage, monkeypatch):
+    monkeypatch.setattr(simulation, "SERVICE_RETRY_DELAYS", (0, 0, 0))
+    unavailable = GeminiError("service_unavailable", "Gemini jest chwilowo niedostępne.")
+    provider = FakeGemini([unavailable, {}, unavailable, unavailable, unavailable, unavailable])
+    engine = Engine(storage, provider)
+    debate = await engine.create(config(rounds=1))
+    await finish(engine)
+    paused = storage.get(debate["id"])
+    assert paused["status"] == "paused"
+    assert paused["retry_at"] is None
+    assert [attempt["turn"] for attempt in paused["attempts"]] == [1, 1, 2, 2, 2, 2]
+    assert [message["turn"] for message in paused["messages"]] == [1]
+    assert provider.requests[0] == provider.requests[1]
+    assert all(request == provider.requests[2] for request in provider.requests[2:])
+    await engine.control(debate["id"], "resume")
+    await finish(engine)
+    result = storage.get(debate["id"])
+    assert result["status"] == "completed"
+    assert [message["turn"] for message in result["messages"]] == [1, 2]
+    assert provider.requests[-1] == provider.requests[-2]
+
+
 @pytest.mark.parametrize("action, status", [("pause", "paused"), ("stop", "stopped")])
-async def test_wait_can_be_paused_and_stopped_without_waiting(storage, action, status):
-    engine = Engine(storage, FakeGemini([GeminiError("rate_limit", "Limit", 3600)]))
+@pytest.mark.parametrize("code", ["rate_limit", "service_unavailable"])
+async def test_wait_can_be_paused_and_stopped_without_waiting(storage, action, status, code):
+    engine = Engine(storage, FakeGemini([GeminiError(code, "Błąd Gemini.", 3600)]))
     debate = await engine.create(config(rounds=1))
     for _ in range(100):
         if engine.get(debate["id"])["status"] == "waiting":
@@ -225,6 +381,7 @@ async def test_oversized_request_stops_without_retrying(storage):
     "response",
     [
         {"content": "", "reasoning": "Tylko rozumowanie"},
+        {"content": "[[KONIEC]]"},
         {"content": "Urwany tekst", "finish_reason": "length"},
         {"content": "Urwany strumień", "finish_reason": None},
     ],

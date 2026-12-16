@@ -50,17 +50,31 @@ async def sse_events(response: httpx.Response) -> AsyncIterator[dict]:
 def api_error(status: int, body: dict, headers) -> GeminiError:
     # Raw messages can contain prompts or credentials. Only classifications are persisted.
     detail = body.get("error", {})
-    if status == 429:
+    if status in {429, 502, 503, 504}:
         delays = [retry_delay(headers)]
         for item in detail.get("details", []):
+            if status == 429 and item.get("@type", "").endswith("google.rpc.QuotaFailure"):
+                for violation in item.get("violations", []):
+                    quota = str(violation.get("quotaId", "")).lower().replace("_", "")
+                    if "perday" in quota:
+                        return GeminiError(
+                            "daily_limit",
+                            "Wyczerpano dzienny limit modelu Gemini. Debata jest zapisana. "
+                            "Wznów ją po odnowieniu limitu o północy czasu pacyficznego.",
+                        )
             if item.get("@type", "").endswith("google.rpc.RetryInfo"):
                 raw = item.get("retryDelay", "")
                 if isinstance(raw, str) and raw.endswith("s"):
                     delays.append(retry_delay({"retry-after": raw[:-1]}))
+        delay = max((delay for delay in delays if delay is not None), default=None)
+        if status != 429:
+            return GeminiError(
+                "service_unavailable", f"Gemini jest chwilowo niedostępne (HTTP {status}).", delay
+            )
         return GeminiError(
             "rate_limit",
             "Osiągnięto limit API Gemini. Oczekiwanie na ponowienie.",
-            max((delay for delay in delays if delay is not None), default=None),
+            delay,
         )
     reasons = {item.get("reason") for item in detail.get("details", [])}
     if status == 401 or "API_KEY_INVALID" in reasons:
@@ -110,7 +124,6 @@ def parse_chunk(data: dict) -> dict:
         }
     return {
         "content": "".join(part.get("text", "") for part in parts if not part.get("thought")),
-        "reasoning": "".join(part.get("text", "") for part in parts if part.get("thought")),
         "finish_reason": {"STOP": "stop", "MAX_TOKENS": "length"}.get(finish, finish),
         "metadata": metadata,
         "usage": usage,
